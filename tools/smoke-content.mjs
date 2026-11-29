@@ -28,6 +28,7 @@ import { promises as fsp } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import vm from "node:vm";
+import { webcrypto } from "node:crypto";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
@@ -272,7 +273,7 @@ function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMes
     btoa: (s) => Buffer.from(s, "binary").toString("base64"),
     TextDecoder,
     TextEncoder,
-    crypto,
+    crypto: webcrypto,
     URL,
     URLSearchParams,
     AbortController,

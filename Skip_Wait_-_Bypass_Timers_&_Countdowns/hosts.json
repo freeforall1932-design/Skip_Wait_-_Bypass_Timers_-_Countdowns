@@ -987,6 +987,13 @@
       "boostylink.com"
     ]
   },
+  "bicolink": {
+    "hosts": [
+      "bicolink.com",
+      "bico.link",
+      "bicolink.xyz"
+    ]
+  },
   "apunkagames": {
     "hosts": [
       "akglinks.com",

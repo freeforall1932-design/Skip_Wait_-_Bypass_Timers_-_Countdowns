@@ -2,6 +2,53 @@
 
 All notable changes to the **freeware edition** of Skip Wait.
 
+## [2.5.0] — 2026-11-29
+Bicolink flow, ported from the community bypass recipe.
+
+### Added
+- **Bicolink** (`bicolink.com`, `bico.link`, `bicolink.xyz`) — a dedicated
+  `bicolink` flow. On the `/{slug}` and `/al/free/{slug}` wait pages it reads the
+  page nonce, solves the challenge answer (`nt_fb` + `nt_dari` POST to
+  `/al/verify/{slug}`), then POSTs the unlocked `#go-link` form and opens the
+  destination returned by the JSON response. Cloudflare interstitials are
+  detected and waited out before any step runs. The nonce-verified session is
+  remembered in `sessionStorage`, so the post-verify reload resumes straight
+  at the unlock step. Implemented from the public `umpc` recipe in
+  `Faizz772/bypass-url` (Apache-2.0 compatible port: no code copied verbatim,
+  only the documented request shape was reproduced).
+- **Bicolink scroll unlock** — bicolink locks page scrolling when its ad slots
+  are blocked or unfilled (anti-adblock behavior). The flow now force-injects a
+  free-scroll stylesheet (`overflow:auto` / `position:static` with `!important`)
+  and strips the page's inline `overflow` / `position` / `touch-action` locks on
+  `<html>` / `<body>`, so the page stays scrollable with ads blocked. The unlock
+  is applied on every flow tick, so a re-lock attempt by the page is re-neutralized.
+- **Bicolink full-flow automation** — the bicolink page journey is now driven
+  end-to-end: subscribe/ad interstitials (modal/popup/overlay/ad-iframe elements)
+  are removed from the DOM, wait timers (`#timer`, `#countdown`, `.timer`, …) are
+  fast-forwarded to zero, and primary action buttons (Continue / Get Link /
+  Proceed / Download / …) are force-clicked through (disabled buttons are
+  enabled first), with a last-clicked guard so each new stage button is clicked
+  once. The background auto-closes any ad/redirect tab spawned while a bicolink
+  flow is active (content notifies it via `SKIP_WAIT_BICOLINK_FLOW`), so the
+  user no longer has to click through and close tabs by hand.
+- **Bug fix: `swDelay` was undefined** — the shared retry helper was declared as
+  a self-referential `var swDelay = swDelay`, resolving to `undefined`; any flow
+  reaching its retry/schedule path would throw. Now properly defined as a promise
+  delay helper (`t => new Promise(e => setTimeout(e, t))`), which also fixes the
+  latent failure in other flows that use it (e.g. droplink's timer wait).
+- **Bicolink Turnstile gate** — bicolink places a Cloudflare Turnstile captcha
+  before the wait/countdown stages. The flow now detects the page's Turnstile
+  widget (`challenges.cloudflare.com` iframe / `.cf-turnstile` / turnstile
+  classes / `cf-turnstile-response` input), waits for it to solve, and fires a
+  one-time click fallback on the widget while waiting. A solved token (present
+  in the hidden input) lets the flow proceed straight through the captcha gate.
+  The token is also carried automatically into the `#go-link` form POST via the
+  form's own fields.
+- **Bicolink in the popup override list** — the "Site not covered? Add it here"
+  panel now offers **Bicolink** as an engine. Since bicolink rotates domains,
+  a new domain can be bound to the full bicolink flow (nonce + Turnstile +
+  automation) from the popup in seconds — no update or re-release needed.
+
 ## [2.4.0] — 2026-09-09
 Upstream flow sync, retained as a free and unlimited freeware release.
 

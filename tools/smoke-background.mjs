@@ -418,6 +418,17 @@ const workingHtmlRules = redirectRules.filter((r) =>
 );
 
 check(listeners.message.length > 10, `message listeners registered (${listeners.message.length})`);
+{
+  // Bicolink flow tab tracking: the SKIP_WAIT_BICOLINK_FLOW message must be
+  // handled (active tab tracked) without throwing.
+  let bicolinkOk = true;
+  try {
+    await dispatch({ type: "SKIP_WAIT_BICOLINK_FLOW", active: true }, { tab: { id: 7 } });
+  } catch {
+    bicolinkOk = false;
+  }
+  check(bicolinkOk, "bicolink flow tab-tracking message handled without throwing");
+}
 check(workingHtmlRules.length > 0, `hosts.json produced working.html redirect rules (${workingHtmlRules.length})`);
 check(easFetches.length === 0, `no requests to eas-x.com (saw ${easFetches.length})`);
 check(extensionReloads === 0, "extension never self-reloads");

@@ -167,6 +167,35 @@ verify nothing is missing, misaligned, or broken. Go through these one by one.
       binds to an existing engine at runtime without a re-release. Effective on new page loads.
 - C3. Re-baseline on the developer's paid store edition from time to time to pick up new host
       flows, but keep this edition's paywall code stripped.
+- C4. **Bicolink flow added (2026-11-29, v2.5.0)** — `bicolink.com`, `bico.link`,
+      `bicolink.xyz`. Recipe ported from the community `umpc` engine in
+      `Faizz772/bypass-url`: nonce answer → POST `nt_fb`/`nt_dari` to `/al/verify/{slug}`,
+      session remembered in `sessionStorage`, then POST the unlocked `#go-link` form and
+      open the `data.url` destination. Cloudflare interstitials are detected and waited
+      out. **Scroll unlock:** bicolink locks scrolling when ad slots are blocked/unfilled
+      (anti-adblock); `swBicolinkUnlockScroll()` force-injects a free-scroll stylesheet and
+      strips inline `overflow`/`position`/`touch-action` locks, re-applied on every flow tick.
+      **Open:** live-site test in Chrome (watch slug format changes + CF behavior + whether
+      any scroll lock is JS-hijack based rather than CSS/inline — extend the unlock if so);
+      the dev sandbox has no site access, so this flow is only covered by the smoke harness
+      (`tools/smoke-content.mjs` — bicolink nonce-verify + go-link unlock + scroll-unlock +
+      interstitial-removal + timer-skip + click-through scenarios).
+      **Full-flow automation (2026-11-29):** `swBicolinkClearInterstitials()` removes
+      subscribe/ad modal/popup/overlay/ad-iframe elements; `swBicolinkSkipTimers()`
+      zeroes wait timers; `swBicolinkClickThrough()` force-clicks primary action buttons
+      (disabled forced enabled, last-clicked guard); background auto-closes tabs spawned
+      during an active flow (`SKIP_WAIT_BICOLINK_FLOW` message + `webNavigation.onCreated`/
+      `onCommitted` opener check). **Turnstile gate (2026-11-29):** bicolink puts a
+      Cloudflare Turnstile before the countdowns — `swBicolinkHasTurnstile()` detects the
+      widget, the flow waits for the `cf-turnstile-response` token, and
+      `swBicolinkClickTurnstile()` fires a one-time widget click fallback; the token rides
+      along in the `#go-link` form POST. **Bug fix:** `swDelay` was a self-referential
+      `var swDelay = swDelay` (undefined) — any flow hitting its retry/schedule path would
+      throw; now defined as a promise delay helper (also fixes droplink's timer wait).
+      **Pre-existing finding (NOT fixed — needs upstream values):** `swTnFrames` and
+      `swTnToken` are the same self-referential pattern (undefined) and are consumed by the
+      Turnstile flows (jobsheel, exeio, dlsurf, …). Reconstruct their selector arrays from
+      the developer's active source before touching those flows — do not guess.
 
 **D. Coverage expansion (next, from the 2026-09-07 roadmap session)**
 - D1. **Consolidate the next engine families by DOM pattern** (same treatment as `glEngine`):

@@ -84,7 +84,7 @@
      * D3c): the promise delay helper, the Turnstile iframe selectors, the
      * Turnstile token input selector, and the "Confirm you're human" note.
      */
-    var swDelay = swDelay,
+    var swDelay = t => new Promise(e => setTimeout(e, t)),
         swTnFrames = swTnFrames,
         swTnToken = swTnToken,
         swTnNote = {
@@ -7674,6 +7674,203 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
         }, Uk = () => {
             Nk() && Bk()
         };
+    var swBicolinkSlugRe = /^[A-Za-z0-9_-]{3,}$/,
+        swBicolinkOverlayId = "skip-wait-bicolink-unlock",
+        swBicolinkOverlayCss = "skip-wait-bicolink-unlock-boot",
+        swBicolinkNote = {
+            lead: "Hang tight — unlocking your link.",
+            detail: "You don't need to tap anything on the page."
+        },
+        swBicolinkOverlay = null,
+        swBicolinkRunning = !1,
+        swBicolinkVerifiedKey = "skipWaitBicolinkVerified",
+        swBicolinkRetry = swDelay,
+        swBicolinkShow = (t = "Getting things ready…") => ((() => {
+            const e = kt(swBicolinkOverlayId);
+            if (document.documentElement.classList.add(e), document.getElementById(swBicolinkOverlayCss)) return;
+            const n = document.createElement("style");
+            n.id = swBicolinkOverlayCss, n.textContent = Lt(swBicolinkOverlayId, e), (document.head || document.documentElement).appendChild(n)
+        })(), swBicolinkOverlay ? (swBicolinkOverlay.setStatus(t), swBicolinkOverlay.setError(null), swBicolinkOverlay) : swBicolinkOverlay = $t({
+            id: swBicolinkOverlayId,
+            brand: "Skip Wait",
+            note: swBicolinkNote,
+            status: t,
+            countdownLabel: "Your link opens in"
+        })),
+        swBicolinkUnlockScroll = () => {
+            document.documentElement.classList.add("sw-bicolink-scroll-free");
+            if (document.getElementById("skip-wait-bicolink-scroll-css")) return;
+            const t = document.createElement("style");
+            t.id = "skip-wait-bicolink-scroll-css", t.textContent = "html.sw-bicolink-scroll-free,html.sw-bicolink-scroll-free body,html.sw-bicolink-scroll-free #document{overflow-x:auto!important;overflow-y:auto!important;height:auto!important;max-height:none!important;min-height:0!important;position:static!important;touch-action:auto!important;overscroll-behavior:auto!important;-webkit-overflow-scrolling:touch!important}", (document.head || document.documentElement).appendChild(t);
+            for (const e of [document.documentElement, document.body])
+                e && (e.style.overflow = "", e.style.overflowX = "", e.style.overflowY = "", e.style.height = "", e.style.maxHeight = "", e.style.minHeight = "", e.style.position = "", e.style.touchAction = "")
+        },
+        swBicolinkLastClick = null,
+        swBicolinkAdRe = /subscribe|modal|popup|overlay|advert|sponsor|paywall|coin|keepint/i,
+        swBicolinkVisible = e => !!e && e.isConnected !== !1 && (() => {
+            const t = e.getBoundingClientRect?.();
+            return !t || (t.width > 0 && t.height > 0)
+        })(),
+        swBicolinkClearInterstitials = () => {
+            for (const e of document.querySelectorAll('[class*="subscribe" i],[id*="subscribe" i],[class*="modal" i],[id*="modal" i],[class*="popup" i],[id*="popup" i],[class*="overlay" i],[id*="overlay" i],[class*="advert" i],[id*="advert" i],[class*="sponsor" i],[id*="sponsor" i],iframe[src*="ad" i],iframe[src*="ads" i],iframe[src*="banner" i],iframe[src*="youtube" i],iframe[src*="youtu.be" i],video[src*="ad" i]')) {
+                if (!swBicolinkVisible(e)) continue;
+                swBicolinkAdRe.test(e.className || e.id || "") && e.remove()
+            }
+            for (const e of document.querySelectorAll("button,a,[role=button]")) {
+                if (!swBicolinkVisible(e)) continue;
+                /^(close|skip|got it|dismiss|×|x)$/i.test((e.textContent || "").trim()) && (() => {
+                    try {
+                        e.click()
+                    } catch {}
+                })()
+            }
+        },
+        swBicolinkSkipTimers = () => {
+            for (const t of document.querySelectorAll('#timer,#countdown,.timer,[class*="countdown" i],[class*="timer" i],[data-timer],[id*="timer" i],[id*="countdown" i]')) {
+                swBicolinkVisible(t) && t.textContent && t.textContent.trim() && !/^0$/.test(t.textContent.trim()) && (t.textContent = "0")
+            }
+        },
+        swBicolinkClickThrough = () => {
+            const t = [...document.querySelectorAll("button,a,[role=button]")].find(e => {
+                if (!swBicolinkVisible(e)) return !1;
+                return /continue|proceed|get link|download|next|skip|start|open|claim|verify|submit/.test((e.textContent || e.getAttribute("aria-label") || "").trim().toLowerCase())
+            });
+            if (!t || t === swBicolinkLastClick) return;
+            try {
+                t.disabled = !1, t.removeAttribute("disabled"), t.click(), swBicolinkLastClick = t
+            } catch {}
+        },
+        swBicolinkTurnstileClicked = !1,
+        swBicolinkTurnstileInput = () => document.querySelector('input[name="cf-turnstile-response"]'),
+        swBicolinkTurnstileToken = () => {
+            const t = swBicolinkTurnstileInput()?.value?.trim();
+            return t && t.length > 20 ? t : null
+        },
+        swBicolinkHasTurnstile = () => !!(document.querySelector('iframe[src*="challenges.cloudflare.com" i],.cf-turnstile,[class*="turnstile" i],[id*="turnstile" i]') || swBicolinkTurnstileInput()),
+        swBicolinkClickTurnstile = () => {
+            if (swBicolinkTurnstileClicked) return;
+            swBicolinkTurnstileClicked = !0;
+            const t = document.querySelector('iframe[src*="challenges.cloudflare.com" i],.cf-turnstile iframe,[class*="turnstile" i] iframe');
+            t && (() => {
+                try {
+                    t.click()
+                } catch {}
+            })()
+        },
+        swBicolinkNotify = e => chrome.runtime.sendMessage({
+            type: "SKIP_WAIT_BICOLINK_FLOW",
+            active: e
+        }).catch(() => {}),
+        swBicolinkSlug = () => {
+            const t = location.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+            return 1 === t.length && swBicolinkSlugRe.test(t[0]) ? t[0] : 3 === t.length && "al" === t[0].toLowerCase() && "free" === t[1].toLowerCase() && swBicolinkSlugRe.test(t[2]) ? t[2] : null
+        },
+        swBicolinkNonce = () => document.documentElement.innerHTML.match(/var\s+nonce\s*=\s*["']([^"']+)["']/)?.[1] ?? null,
+        swBicolinkNonceAnswer = t => {
+            let e = 0;
+            for (let n = 0; n < t.length; n++) e = (31 * e + t.charCodeAt(n) + n) % 1000000007;
+            return e.toString(36)
+        },
+        swBicolinkGoForm = () => {
+            const t = document.querySelector("#go-link");
+            if (!t) return null;
+            const e = t.getAttribute("action") || t.action;
+            return {
+                action: e ? new URL(e, location.href).href : location.href,
+                body: new URLSearchParams(new FormData(t))
+            }
+        },
+        swBicolinkVerify = async (t, n) => {
+            const e = t || swBicolinkSlug();
+            if (!e) return !1;
+            const o = new URL(location.href).origin,
+                i = new FormData();
+            i.append("nt_fb", swBicolinkNonceAnswer(n)), i.append("nt_dari", "tantangan");
+            try {
+                const r = await fetch(`${o}/al/verify/${e}`, {
+                    method: "POST",
+                    body: i,
+                    credentials: "include",
+                    headers: {
+                        "X-Requested-With": "XMLHttpRequest",
+                        Accept: "application/json, text/javascript, */*; q=0.01",
+                        Referer: location.href
+                    }
+                });
+                if (!r.ok) return !1;
+                const a = await r.json().catch(() => null);
+                return !a || a.ok !== !1
+            } catch {
+                return !1
+            }
+        },
+        swBicolinkPostGo = async () => {
+            for (let t = 0; t < 6; t++) {
+                const e = swBicolinkGoForm();
+                if (e?.action) {
+                    try {
+                        const n = await fetch(e.action, {
+                            method: "POST",
+                            body: e.body,
+                            credentials: "include",
+                            headers: {
+                                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                                "X-Requested-With": "XMLHttpRequest",
+                                Accept: "application/json, text/javascript, */*; q=0.01",
+                                Referer: location.href
+                            }
+                        });
+                        if (n.ok) {
+                            const o = await n.json().catch(() => null);
+                            if (o?.url && /^https?:\/\//i.test(o.url)) return o.url
+                        }
+                    } catch {}
+                }
+                await swBicolinkRetry(1200)
+            }
+            return null
+        },
+        swBicolinkRun = async () => {
+            swBicolinkUnlockScroll(), swBicolinkClearInterstitials(), swBicolinkSkipTimers();
+            if (swBicolinkRunning) return;
+            const t = swBicolinkSlug();
+            if (!t) return;
+            const n = swBicolinkNonce(),
+                o = swBicolinkGoForm(),
+                i = "1" === sessionStorage.getItem(swBicolinkVerifiedKey);
+            if (/just a moment|attention required/i.test(document.title || "") && !n && !o) return swBicolinkShow("Waiting for the security check…"), swBicolinkSchedule();
+            if (swBicolinkHasTurnstile() && !swBicolinkTurnstileToken()) return swBicolinkShow("Waiting for the captcha…"), swBicolinkClickTurnstile(), swBicolinkSchedule();
+            if (!n && !o) return swBicolinkClickThrough(), swBicolinkShow("Getting things ready…"), swBicolinkSchedule();
+            if (n && !i) {
+                swBicolinkRunning = !0;
+                try {
+                    const e = swBicolinkShow("Solving the page challenge…");
+                    if (!(await swBicolinkVerify(t, n))) return swBicolinkNotify(!1), e.setError("Couldn’t verify this link. Reload and try again."), void(swBicolinkRunning = !1);
+                    sessionStorage.setItem(swBicolinkVerifiedKey, "1"), swBicolinkRunning = !1, location.reload()
+                } catch {
+                    swBicolinkNotify(!1), swBicolinkShow("Couldn’t verify this link. Reload and try again."), swBicolinkRunning = !1
+                }
+                return
+            }
+            if (o && (!n || i)) {
+                swBicolinkRunning = !0;
+                try {
+                    const e = swBicolinkShow("Unlocking your link…");
+                    const r = await swBicolinkPostGo();
+                    if (!r) return swBicolinkNotify(!1), e.setError("Couldn’t unlock this link. Reload and try again."), void(swBicolinkRunning = !1);
+                    sessionStorage.removeItem(swBicolinkVerifiedKey), swBicolinkNotify(!1), e.setStatus("Opening your link…"), D(), location.replace(r)
+                } catch {
+                    swBicolinkNotify(!1), swBicolinkShow("Couldn’t unlock this link. Reload and try again."), swBicolinkRunning = !1
+                }
+            }
+        },
+        swBicolinkSchedule = () => {
+            let t = 0;
+            const n = () => {
+                t++, t <= 40 ? swBicolinkRetry(1500).then(() => swBicolinkRun()).then(n) : swBicolinkShow("Couldn’t unlock this link. Reload and try again.")
+            };
+            n()
+        };
     var Wk = /^\/f\/([A-Za-z0-9]+)\/?$/i,
         Hk = "skip-wait-dlsurf-panel",
         Fk = "skip-wait-dlsurf-turnstile",
@@ -14066,6 +14263,18 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
                     childList: !0,
                     subtree: !0
                 }), "loading" === document.readyState && document.addEventListener("DOMContentLoaded", Uk, !0), window.addEventListener("load", Uk, !0))
+            })
+        }, function() {
+            window === window.top && (() => {
+                const t = location.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+                return 1 === t.length && swBicolinkSlugRe.test(t[0]) || 3 === t.length && "al" === t[0].toLowerCase() && "free" === t[1].toLowerCase() && swBicolinkSlugRe.test(t[2])
+            })() && ot("bicolink").then(t => {
+                t && (swBicolinkNotify(!0), swBicolinkRun(), new MutationObserver(() => swBicolinkRun()).observe(document.documentElement, {
+                    attributeFilter: ["href", "value", "disabled"],
+                    attributes: !0,
+                    childList: !0,
+                    subtree: !0
+                }), "loading" === document.readyState && document.addEventListener("DOMContentLoaded", swBicolinkRun, !0), window.addEventListener("load", swBicolinkRun, !0))
             })
         }, function() {
             window === window.top && ot("dlsurf").then(t => {

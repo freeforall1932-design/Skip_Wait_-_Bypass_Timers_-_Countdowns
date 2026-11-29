@@ -12,7 +12,12 @@
  *   4. VexoLink sends its resolve/open handshake, Movies4u follows its
  *      Latest Releases handoff, and Molyn displays a fetched key locally,
  *   5. the bitcotasks flow presses Validate once the firewall captcha is
- *      verified and asks the background to call page-world continueClicked.
+ *      verified and asks the background to call page-world continueClicked,
+ *   6. the Bicolink flow solves the page nonce challenge (nt_fb/nt_dari POST
+ *      to /al/verify/{slug}), then POSTs the unlocked #go-link form and
+ *      opens the destination returned by the JSON response, and neutralizes
+ *      the site's anti-adblock scroll lock (free-scroll stylesheet + inline
+ *      overflow/position stripping).
  *
  * Usage:
  *   node tools/smoke-content.mjs [path/to/content.js]
@@ -117,6 +122,21 @@ class FakeElement {
   submit() { this.submitted += 1; }
 }
 
+/* Minimal FormData stand-in: collects entries, iterates as [name, value] pairs. */
+class FakeFormData {
+  constructor(form) {
+    this._entries = [];
+    if (form && Array.isArray(form.elements)) {
+      for (const el of form.elements) {
+        if (el && el.name != null && el.value != null) this._entries.push([el.name, String(el.value)]);
+      }
+    }
+  }
+  append(name, value) { this._entries.push([name, String(value)]); }
+  get(name) { const e = this._entries.find(([n]) => n === name); return e ? e[1] : null; }
+  [Symbol.iterator]() { return this._entries.values(); }
+}
+
 class FakeMutationObserver {
   constructor(cb) { this.cb = cb; }
   observe() {}
@@ -214,6 +234,7 @@ const fileFetch = async (input) => {
 function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMessage } = {}) {
   const doc = makeDocument();
   const navigations = [];
+  const sessionData = new Map();
   const loc = {
     hostname,
     pathname,
@@ -225,6 +246,7 @@ function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMes
     host: hostname,
     assign: (u) => navigations.push(u),
     replace: (u) => navigations.push(u),
+    reload: () => navigations.push("__reload__"),
   };
   const sandbox = {
     document: doc,
@@ -272,6 +294,12 @@ function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMes
     TypeError,
     Uint8Array,
     fetch: fileFetch,
+    sessionStorage: {
+      getItem: (k) => (sessionData.has(k) ? sessionData.get(k) : null),
+      setItem: (k, v) => sessionData.set(k, String(v)),
+      removeItem: (k) => sessionData.delete(k),
+    },
+    FormData: FakeFormData,
     chrome: {
       ...realChrome,
       runtime: {
@@ -286,6 +314,7 @@ function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMes
     },
     __navigations: navigations,
     __doc: doc,
+    __session: sessionData,
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
@@ -596,6 +625,155 @@ async function loadContent(sandbox) {
     messages.filter((m) => m?.type === "SKIP_WAIT_AUDIO_ASSIST_START").length === 0,
     "hosttbuzz skin: no audio-assist attempt without a captcha widget",
   );
+}
+
+/* ------------------------------------------------------------------ *
+ *  Scenario: Bicolink — nonce challenge + #go-link unlock             *
+ * ------------------------------------------------------------------ */
+
+{
+  // Phase 1: the /{slug} page carries a nonce challenge; the flow must
+  // solve it, POST nt_fb/nt_dari to /al/verify/{slug} and reload.
+  const sb = makeSandbox({ hostname: "bicolink.com", pathname: "/XbSEEqhqD" });
+  const nonce = "SmokeNonce123";
+  let sum = 0;
+  for (let i = 0; i < nonce.length; i++) sum = (sum * 31 + nonce.charCodeAt(i) + i) % 1000000007;
+  const expectedNt = sum.toString(36);
+  sb.__doc.documentElement.innerHTML = `<script>var nonce = "${nonce}";</script>`;
+  let verifyBody = null;
+  const defaultFetch = sb.fetch;
+  sb.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch(input, init);
+    if (url === "https://bicolink.com/al/verify/XbSEEqhqD") {
+      verifyBody = init?.body;
+      return { ok: true, status: 200, url, text: async () => "", json: async () => ({ ok: true }) };
+    }
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb);
+  await tick(600);
+  check(
+    verifyBody !== null && verifyBody.get("nt_fb") === expectedNt && verifyBody.get("nt_dari") === "tantangan",
+    `Bicolink: nonce answer computed and POSTed to /al/verify (nt_fb=${verifyBody?.get("nt_fb")})`,
+  );
+  check(
+    sb.__session.get("skipWaitBicolinkVerified") === "1" && sb.__navigations.includes("__reload__"),
+    "Bicolink: successful verify stores the session flag and reloads",
+  );
+
+  // Phase 2: the post-verify page shows the #go-link form; the flow must
+  // POST it and open the destination URL from the JSON response.
+  const sb2 = makeSandbox({ hostname: "bicolink.com", pathname: "/al/free/XbSEEqhqD" });
+  sb2.__session.set("skipWaitBicolinkVerified", "1");
+  // Simulate the site's anti-adblock scroll lock (inline overflow/position).
+  sb2.__doc.documentElement.style.overflow = "hidden";
+  sb2.__doc.documentElement.style.position = "fixed";
+  const form = new FakeElement("form");
+  form.attributes.set("action", "/links/go");
+  form.elements = [
+    { name: "ad_form_data", value: "abc123" },
+    { name: "_token", value: "tok42" },
+  ];
+  installSelectors(sb2, new Map([["#go-link", form]]));
+  let goBody = null;
+  const defaultFetch2 = sb2.fetch;
+  sb2.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch2(input, init);
+    if (url === "https://bicolink.com/links/go") {
+      goBody = init?.body;
+      return { ok: true, status: 200, url, text: async () => "", json: async () => ({ url: "https://dest.example/final" }) };
+    }
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb2);
+  await tick(600);
+  check(
+    goBody !== null && goBody.get("ad_form_data") === "abc123" && sb2.__navigations.includes("https://dest.example/final"),
+    `Bicolink: #go-link form POSTed and destination opened (nav: ${JSON.stringify(sb2.__navigations)})`,
+  );
+  const scrollCss = sb2.__doc.head.children.find((el) => el.id === "skip-wait-bicolink-scroll-css");
+  check(
+    !!scrollCss && scrollCss.textContent.includes("overflow-y:auto") &&
+      sb2.__doc.documentElement.classList.contains("sw-bicolink-scroll-free") &&
+      sb2.__doc.documentElement.style.overflow === "" && sb2.__doc.documentElement.style.position === "",
+    "Bicolink: anti-adblock scroll lock neutralized (free-scroll style injected, inline locks stripped)",
+  );
+
+  // Phase 3: page automation — subscribe/ad interstitials removed, wait
+  // timers fast-forwarded to zero, primary action buttons clicked through.
+  const sb3 = makeSandbox({ hostname: "bicolink.com", pathname: "/XbSEEqhqD" });
+  const overlay = new FakeElement("div");
+  overlay.className = "subscribe-modal";
+  const timerEl = new FakeElement("div");
+  timerEl.textContent = "12";
+  const continueBtn = new FakeElement("button");
+  continueBtn.textContent = "Continue";
+  installSelectors(
+    sb3,
+    new Map([
+      ['[class*="subscribe" i],[id*="subscribe" i],[class*="modal" i],[id*="modal" i],[class*="popup" i],[id*="popup" i],[class*="overlay" i],[id*="overlay" i],[class*="advert" i],[id*="advert" i],[class*="sponsor" i],[id*="sponsor" i],iframe[src*="ad" i],iframe[src*="ads" i],iframe[src*="banner" i],iframe[src*="youtube" i],iframe[src*="youtu.be" i],video[src*="ad" i]', [overlay]],
+      ['#timer,#countdown,.timer,[class*="countdown" i],[class*="timer" i],[data-timer],[id*="timer" i],[id*="countdown" i]', [timerEl]],
+      ["button,a,[role=button]", [continueBtn]],
+    ])
+  );
+  const defaultFetch3 = sb3.fetch;
+  sb3.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch3(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb3);
+  await tick(600);
+  check(overlay.parentElement === null, "Bicolink: subscribe/ad interstitial element removed from the page");
+  check(timerEl.textContent === "0", `Bicolink: wait timer fast-forwarded to zero (was "12", now "${timerEl.textContent}")`);
+  check(continueBtn.clicked >= 1, `Bicolink: primary action button clicked through (clicks: ${continueBtn.clicked})`);
+
+  // Phase 4: a solved Turnstile token is present — the flow must NOT block
+  // on the captcha gate and must proceed to click through.
+  const sb4 = makeSandbox({ hostname: "bicolink.com", pathname: "/XbSEEqhqD" });
+  const tokenInput = new FakeElement("input");
+  tokenInput.value = "a-very-long-turnstile-token-value-1234567890";
+  const continueBtn4 = new FakeElement("button");
+  continueBtn4.textContent = "Continue";
+  installSelectors(
+    sb4,
+    new Map([
+      ['input[name="cf-turnstile-response"]', [tokenInput]],
+      ["button,a,[role=button]", [continueBtn4]],
+    ])
+  );
+  const defaultFetch4 = sb4.fetch;
+  sb4.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch4(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb4);
+  await tick(600);
+  check(continueBtn4.clicked >= 1, "Bicolink: solved Turnstile token lets the flow proceed (button clicked through)");
+
+  // Phase 5: a Turnstile widget is present with no token yet — the flow must
+  // wait at the captcha gate and fire the widget click fallback once.
+  const sb5 = makeSandbox({ hostname: "bicolink.com", pathname: "/XbSEEqhqD" });
+  const turnstileIframe = new FakeElement("iframe");
+  installSelectors(
+    sb5,
+    new Map([
+      ['iframe[src*="challenges.cloudflare.com" i],.cf-turnstile,[class*="turnstile" i],[id*="turnstile" i]', [turnstileIframe]],
+      ['iframe[src*="challenges.cloudflare.com" i],.cf-turnstile iframe,[class*="turnstile" i] iframe', [turnstileIframe]],
+    ])
+  );
+  const defaultFetch5 = sb5.fetch;
+  sb5.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch5(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb5);
+  await tick(600);
+  check(turnstileIframe.clicked >= 1, "Bicolink: unsolved Turnstile widget gets the click fallback while waiting");
 }
 
 console.log(

@@ -5335,6 +5335,36 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     })(), !0;
 });
 
+/*
+ * Bicolink: close ad/redirect tabs spawned while a bicolink flow is active.
+ * The flow opens the destination in the same tab, so any new tab opened from
+ * an active flow tab is an ad/redirect tab the user would otherwise close by
+ * hand. Content sends SKIP_WAIT_BICOLINK_FLOW {active} on flow start/finish.
+ */
+(() => {
+    const bicolinkActive = new Set();
+    chrome.runtime.onMessage.addListener((e, t) => {
+        if ("SKIP_WAIT_BICOLINK_FLOW" !== e?.type) return !1;
+        const n = t.tab?.id;
+        return void 0 === n ? !1 : (e.active ? bicolinkActive.add(n) : bicolinkActive.delete(n), !1)
+    });
+    const close = e => {
+        try {
+            chrome.tabs.remove(e).catch(() => {})
+        } catch {}
+    };
+    chrome.webNavigation.onCreated.addListener(e => {
+        void 0 !== e.openerTabId && bicolinkActive.has(e.openerTabId) && close(e.tabId)
+    }), chrome.webNavigation.onCommitted.addListener(e => {
+        0 === e.frameId && (async () => {
+            try {
+                const t = await chrome.tabs.get(e.tabId);
+                void 0 !== t?.openerTabId && bicolinkActive.has(t.openerTabId) && close(e.tabId)
+            } catch {}
+        })()
+    })
+})();
+
 chrome.runtime.onStartup.addListener(() => {
     i();
 });

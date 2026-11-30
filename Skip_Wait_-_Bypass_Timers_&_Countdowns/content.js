@@ -7707,6 +7707,12 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
         },
         swBicolinkLastClick = null,
         swBicolinkAdRe = /subscribe|modal|popup|overlay|advert|sponsor|paywall|coin|keepint/i,
+        /* Live-page labels (vision-verified 2026-11-29 on bicolink.com/al/1uHP):
+         *   "Lanjut Gratis Klik 2x - Dengan Iklan"  → external ad hop (honomia.com/…)
+         *   "Klik sekali lagi untuk melanjutkan"     → same-origin /al/free/{slug}
+         * Indonesian verbs must match alongside the English set. */
+        swBicolinkCtaRe = /continue|proceed|get link|download|next|skip|start|open|claim|verify|submit|lanjut|melanjutkan|dapatkan|mulai|klik sekali|klik disini|klik di sini/i,
+        swBicolinkFreePathRe = /\/al\/free\//i,
         swBicolinkVisible = e => !!e && e.isConnected !== !1 && (() => {
             const t = e.getBoundingClientRect?.();
             return !t || (t.width > 0 && t.height > 0)
@@ -7714,6 +7720,10 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
         swBicolinkClearInterstitials = () => {
             for (const e of document.querySelectorAll('[class*="subscribe" i],[id*="subscribe" i],[class*="modal" i],[id*="modal" i],[class*="popup" i],[id*="popup" i],[class*="overlay" i],[id*="overlay" i],[class*="advert" i],[id*="advert" i],[class*="sponsor" i],[id*="sponsor" i],iframe[src*="ad" i],iframe[src*="ads" i],iframe[src*="banner" i],iframe[src*="youtube" i],iframe[src*="youtu.be" i],video[src*="ad" i]')) {
                 if (!swBicolinkVisible(e)) continue;
+                /* Never strip a container that holds the free-path CTA — the
+                 * live page nests "Klik sekali lagi…" inside card/overlay-ish
+                 * wrappers whose class can trip the ad regex. */
+                if (e.querySelector?.('a[href*="/al/free/" i]')) continue;
                 swBicolinkAdRe.test(e.className || e.id || "") && e.remove()
             }
             for (const e of document.querySelectorAll("button,a,[role=button]")) {
@@ -7731,13 +7741,65 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
             }
         },
         swBicolinkClickThrough = () => {
-            const t = [...document.querySelectorAll("button,a,[role=button]")].find(e => {
-                if (!swBicolinkVisible(e)) return !1;
-                return /continue|proceed|get link|download|next|skip|start|open|claim|verify|submit/.test((e.textContent || e.getAttribute("aria-label") || "").trim().toLowerCase())
+            const e = [...document.querySelectorAll("button,a,[role=button]")].filter(t => {
+                if (!swBicolinkVisible(t)) return !1;
+                const n = ((t.textContent || "") + " " + (t.getAttribute("aria-label") || "")).trim(),
+                    o = t.getAttribute("href") || "";
+                return swBicolinkCtaRe.test(n) || swBicolinkFreePathRe.test(o)
             });
-            if (!t || t === swBicolinkLastClick) return;
+            if (!e.length) return;
+            /* Prefer the free path (/al/free/…) and same-origin/no-href targets
+             * over external ad hops ("Dengan Iklan" → honmia.com/…); fall back to
+             * the first CTA when nothing else matches. */
+            const t = e.find(t => swBicolinkFreePathRe.test(t.getAttribute("href") || "")) || e.find(t => {
+                const n = t.getAttribute("href") || "";
+                if (!n || "#" === n) return !0;
+                try {
+                    return new URL(n, location.href).origin === location.origin
+                } catch {
+                    return !1
+                }
+            }) || e[0],
+                n = ((t.textContent || "") + "|" + (t.getAttribute("href") || "")).trim();
+            if (swBicolinkLastClick && swBicolinkLastClick.el === t && swBicolinkLastClick.sig === n) return;
             try {
-                t.disabled = !1, t.removeAttribute("disabled"), t.click(), swBicolinkLastClick = t
+                /* External hops must not navigate the flow tab away, and the
+                 * background closer keys off webNavigation openerTabId — which
+                 * implied-noopener / rel=noreferrer severs on Chrome 88+. So:
+                 * suppress the anchor's own navigation, fire the click (site
+                 * handlers still run), then window.open WITHOUT noopener so
+                 * openerTabId survives and the ad tab gets auto-closed. */
+                if ("A" === t.tagName) {
+                    const e = t.getAttribute("href") || "";
+                    if (/^https?:/i.test(e) && (() => {
+                        try {
+                            return new URL(e, location.href).origin !== location.origin
+                        } catch {
+                            return !1
+                        }
+                    })()) {
+                        const stop = e => {
+                            try {
+                                e.preventDefault()
+                            } catch {}
+                        };
+                        t.addEventListener("click", stop, {
+                            once: !0,
+                            capture: !0
+                        }), t.disabled = !1, t.removeAttribute("disabled"), t.click();
+                        try {
+                            window.open(e, "_blank")
+                        } catch {}
+                        return void (swBicolinkLastClick = {
+                            el: t,
+                            sig: n
+                        })
+                    }
+                }
+                t.disabled = !1, t.removeAttribute("disabled"), t.click(), swBicolinkLastClick = {
+                    el: t,
+                    sig: n
+                }
             } catch {}
         },
         swBicolinkTurnstileClicked = !1,
@@ -7763,7 +7825,10 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
         }).catch(() => {}),
         swBicolinkSlug = () => {
             const t = location.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
-            return 1 === t.length && swBicolinkSlugRe.test(t[0]) ? t[0] : 3 === t.length && "al" === t[0].toLowerCase() && "free" === t[1].toLowerCase() && swBicolinkSlugRe.test(t[2]) ? t[2] : null
+            /* Live shapes: /{slug}, /al/{slug} (screenshot: bicolink.com/al/1uHP),
+             * /al/free/{slug}. The /al/{slug} two-segment form was previously
+             * unmatched, so the flow never activated on the real wait page. */
+            return 1 === t.length && swBicolinkSlugRe.test(t[0]) ? t[0] : 2 === t.length && "al" === t[0].toLowerCase() && "free" !== t[1].toLowerCase() && swBicolinkSlugRe.test(t[1]) ? t[1] : 3 === t.length && "al" === t[0].toLowerCase() && "free" === t[1].toLowerCase() && swBicolinkSlugRe.test(t[2]) ? t[2] : null
         },
         swBicolinkNonce = () => document.documentElement.innerHTML.match(/var\s+nonce\s*=\s*["']([^"']+)["']/)?.[1] ?? null,
         swBicolinkNonceAnswer = t => {
@@ -14265,10 +14330,7 @@ const human = document.querySelector(".wpsafelink-button, #wpsafelinkhuman, #wps
                 }), "loading" === document.readyState && document.addEventListener("DOMContentLoaded", Uk, !0), window.addEventListener("load", Uk, !0))
             })
         }, function() {
-            window === window.top && (() => {
-                const t = location.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
-                return 1 === t.length && swBicolinkSlugRe.test(t[0]) || 3 === t.length && "al" === t[0].toLowerCase() && "free" === t[1].toLowerCase() && swBicolinkSlugRe.test(t[2])
-            })() && ot("bicolink").then(t => {
+            window === window.top && !!swBicolinkSlug() && ot("bicolink").then(t => {
                 t && (swBicolinkNotify(!0), swBicolinkRun(), new MutationObserver(() => swBicolinkRun()).observe(document.documentElement, {
                     attributeFilter: ["href", "value", "disabled"],
                     attributes: !0,

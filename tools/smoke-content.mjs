@@ -316,6 +316,11 @@ function makeSandbox({ hostname, pathname = "/", search = "", href, onRuntimeMes
     __navigations: navigations,
     __doc: doc,
     __session: sessionData,
+    __opens: [],
+    open: (url) => {
+      sandbox.__opens.push(String(url));
+      return null;
+    },
   };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
@@ -728,8 +733,121 @@ async function loadContent(sandbox) {
   await loadContent(sb3);
   await tick(600);
   check(overlay.parentElement === null, "Bicolink: subscribe/ad interstitial element removed from the page");
+
+  // Phase 3a: an overlay-ish wrapper that CONTAINS the free-path CTA must be
+  // kept — removing it would delete the only way forward on the live page.
+  const sb3a = makeSandbox({ hostname: "bicolink.com", pathname: "/al/XbSEEqhqD" });
+  const wrapper = new FakeElement("div");
+  wrapper.className = "popup-overlay";
+  const freeInside = new FakeElement("a");
+  freeInside.textContent = "Klik sekali lagi untuk melanjutkan";
+  freeInside.setAttribute("href", "/al/free/XbSEEqhqD");
+  wrapper.appendChild(freeInside);
+  // Attach to the document so remove() (which nulls parentElement) is observable.
+  sb3a.__doc.body.appendChild(wrapper);
+  // FakeElement.querySelector returns null; emulate "contains free path" by
+  // giving the wrapper a real matches-style probe the engine can see.
+  wrapper.querySelector = (sel) =>
+    typeof sel === "string" && sel.includes("/al/free/") ? freeInside : null;
+  installSelectors(
+    sb3a,
+    new Map([
+      ['[class*="subscribe" i],[id*="subscribe" i],[class*="modal" i],[id*="modal" i],[class*="popup" i],[id*="popup" i],[class*="overlay" i],[id*="overlay" i],[class*="advert" i],[id*="advert" i],[class*="sponsor" i],[id*="sponsor" i],iframe[src*="ad" i],iframe[src*="ads" i],iframe[src*="banner" i],iframe[src*="youtube" i],iframe[src*="youtu.be" i],video[src*="ad" i]', [wrapper]],
+      ["button,a,[role=button]", [freeInside]],
+    ])
+  );
+  const defaultFetch3a = sb3a.fetch;
+  sb3a.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch3a(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb3a);
+  await tick(600);
+  check(
+    wrapper.parentElement !== null && freeInside.clicked >= 1,
+    `Bicolink: overlay wrapper containing free-path CTA is preserved and CTA clicked (kept=${wrapper.parentElement !== null}, clicks=${freeInside.clicked})`,
+  );
   check(timerEl.textContent === "0", `Bicolink: wait timer fast-forwarded to zero (was "12", now "${timerEl.textContent}")`);
   check(continueBtn.clicked >= 1, `Bicolink: primary action button clicked through (clicks: ${continueBtn.clicked})`);
+
+  // Phase 3b: vision-verified live labels — Indonesian CTAs on bicolink.com/al/1uHP.
+  // The free path ("Klik sekali lagi untuk melanjutkan" → /al/free/{slug}) must be
+  // preferred over the external ad hop ("Lanjut Gratis … Dengan Iklan" → honmia.com/…).
+  const sb3b = makeSandbox({ hostname: "bicolink.com", pathname: "/al/XbSEEqhqD" });
+  const adHop = new FakeElement("a");
+  adHop.textContent = "Lanjut Gratis Klik 2x - Dengan Iklan";
+  adHop.setAttribute("href", "https://honomia.com/4/33aecdf909b6805c67241");
+  const freeHop = new FakeElement("a");
+  freeHop.textContent = "Klik sekali lagi untuk melanjutkan";
+  freeHop.setAttribute("href", "https://bicolink.com/al/free/XbSEEqhqD");
+  installSelectors(
+    sb3b,
+    new Map([["button,a,[role=button]", [adHop, freeHop]]])
+  );
+  const defaultFetch3b = sb3b.fetch;
+  sb3b.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch3b(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb3b);
+  await tick(600);
+  check(
+    freeHop.clicked >= 1 && adHop.clicked === 0,
+    `Bicolink: Indonesian free-path CTA preferred over external ad hop (free=${freeHop.clicked}, ad=${adHop.clicked})`,
+  );
+  check(
+    freeHop.target !== "_blank",
+    "Bicolink: same-origin free-path link is not forced into a new tab",
+  );
+
+  // Phase 3c: only the external ad hop present — it still gets clicked, but is
+  // forced target=_blank so the background tab-tracker can auto-close it.
+  const sb3c = makeSandbox({ hostname: "bicolink.com", pathname: "/al/XbSEEqhqD" });
+  const adOnly = new FakeElement("a");
+  adOnly.textContent = "Lanjut Gratis Klik 2x - Dengan Iklan";
+  adOnly.setAttribute("href", "https://honomia.com/4/33aecdf909b6805c67241");
+  installSelectors(sb3c, new Map([["button,a,[role=button]", [adOnly]]]));
+  const defaultFetch3c = sb3c.fetch;
+  sb3c.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch3c(input, init);
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb3c);
+  await tick(600);
+  check(
+    adOnly.clicked >= 1 &&
+      sb3c.__opens.includes("https://honomia.com/4/33aecdf909b6805c67241") &&
+      adOnly.target !== "_blank",
+    `Bicolink: lone ad-hop CTA fired + window.open for openerTabId (clicked=${adOnly.clicked}, opens=${JSON.stringify(sb3c.__opens)})`,
+  );
+
+  // Phase 3d: /al/{slug} path (the live wait-page shape) must activate the flow
+  // and solve the nonce challenge at /al/verify/{slug}.
+  const sb3d = makeSandbox({ hostname: "bicolink.com", pathname: "/al/XbSEEqhqD" });
+  const nonce3d = "AlPathNonce99";
+  let sum3d = 0;
+  for (let i = 0; i < nonce3d.length; i++) sum3d = (sum3d * 31 + nonce3d.charCodeAt(i) + i) % 1000000007;
+  sb3d.__doc.documentElement.innerHTML = `<script>var nonce = "${nonce3d}";</script>`;
+  let verifyBody3d = null;
+  const defaultFetch3d = sb3d.fetch;
+  sb3d.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.startsWith("file:")) return defaultFetch3d(input, init);
+    if (url === "https://bicolink.com/al/verify/XbSEEqhqD") {
+      verifyBody3d = init?.body;
+      return { ok: true, status: 200, url, text: async () => "", json: async () => ({ ok: true }) };
+    }
+    return { ok: false, status: 404, url, text: async () => "", json: async () => ({}) };
+  };
+  await loadContent(sb3d);
+  await tick(600);
+  check(
+    verifyBody3d !== null && verifyBody3d.get("nt_dari") === "tantangan",
+    `Bicolink: /al/{slug} wait page activates and POSTs /al/verify (nt_fb=${verifyBody3d?.get("nt_fb")})`,
+  );
 
   // Phase 4: a solved Turnstile token is present — the flow must NOT block
   // on the captcha gate and must proceed to click through.

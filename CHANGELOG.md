@@ -5,6 +5,29 @@ All notable changes to the **freeware edition** of Skip Wait.
 ## [2.5.0] — 2026-11-29
 Bicolink flow, ported from the community bypass recipe.
 
+### Fixed (vision pass, 2026-11-29)
+- **Bicolink `/al/{slug}` wait page now activates.** Live screenshots show the
+  real wait URL is `bicolink.com/al/1uHP` (two path segments). The slug matcher
+  and the flow-activation guard only knew `/{slug}` and `/al/free/{slug}`, so
+  the engine never started on the live page. `swBicolinkSlug()` accepts the
+  two-segment form and the activation guard now reuses it directly.
+- **Bicolink CTAs match the live Indonesian labels.** The click-through regex
+  was English-only; the real buttons are “Lanjut Gratis Klik 2x - Dengan Iklan”
+  (external ad hop) and “Klik sekali lagi untuk melanjutkan” (free path to
+  `/al/free/{slug}`). Both languages are matched now.
+- **Free path preferred over the ad hop.** When both CTAs are present the flow
+  clicks the same-origin `/al/free/` link first. A lone external hop suppresses
+  the anchor default, fires the click (so site handlers still run), then
+  `window.open(url, "_blank")` **without** noopener — `rel=noreferrer noopener`
+  would sever `openerTabId`, which the background tab-auto-close depends on.
+  The last-click guard tracks element + label/href so a relabeled stage button
+  is clicked again.
+- **Interstitial cleanup spares the free-path CTA.** Overlay/modal wrappers that
+  contain `a[href*="/al/free/"]` are no longer removed by the ad-element sweep,
+  so the live page's “Klik sekali lagi…” link cannot be deleted by accident.
+- **Broader Indonesian CTA verbs** — `mulai` (start) and `dapatkan` (get) added
+  alongside `lanjut` / `melanjutkan` / `klik sekali`.
+
 ### Added
 - **Bicolink** (`bicolink.com`, `bico.link`, `bicolink.xyz`) — a dedicated
   `bicolink` flow. On the `/{slug}` and `/al/free/{slug}` wait pages it reads the

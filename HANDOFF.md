@@ -123,6 +123,9 @@ verify nothing is missing, misaligned, or broken. Go through these one by one.
       host update benefits both editions). The bundled `hosts.json` is still used as fallback, so
       a failed fetch does **not** break bypassing. Do **not** repoint unless the developer later
       wants this repo fully self-contained.
+      **⚠ Update 2026-11-29:** that repo now returns **404** (deleted/private/renamed), so
+      remote host updates silently never arrive; only the bundled fallback is in effect.
+      Confirmed via `api.github.com` during the vision session — repoint only on developer order.
 - [x] **Popup footer/branding (RESOLVED — minimal).** Popup surfaces **no** contact, **no** store
       link, **no** paid-edition identity — just a clean footer (version + Apache-2.0). README also
       carries no contact/email/store links. This keeps the two release accounts separate.
